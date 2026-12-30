@@ -1,11 +1,13 @@
 from datetime import date, datetime
 import json
 from pathlib import Path
+import subprocess
+import sys
 import tempfile
 import unittest
 from unittest.mock import Mock, patch
 from filelock import Timeout
-from collector import Collector, KST, LocalStore, State, select, service_kind, single_run, validate_catalog, safe_error, main
+from collector import Collector, KST, LocalStore, State, select, service_kind, single_run, validate_catalog, safe_error, main, run, sanitize, CommandError
 
 DAY = date(2026, 10, 27)
 def info(video='test-video', hour=5, minute=0, status='was_live'):
@@ -181,6 +183,113 @@ class BotCacheTest(unittest.TestCase):
                 (cache / 'abcdefghijk.mp3').unlink()
                 (cache / 'abcdefghijk.mp3').symlink_to(root / 'data/outside.mp3')
                 self.assertFalse(collector.reuse_bot_audio({'id': 'abcdefghijk', 'duration': 120}, root / 'data/out.mp3'))
+
+class LoggingTest(unittest.TestCase):
+    CHANNEL = 'UC' + 'a' * 22
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.env = {'STATE_DIR': str(self.root / 'state'), 'DATA_DIR': str(self.root / 'data'), 'LOG_DIR': str(self.root / 'logs'),
+                    'NAS_LIBRARY_DIR': str(self.root / 'library'), 'STORAGE_MODE': 'nas'}
+    def tearDown(self):
+        self.temp.cleanup()
+    def collect(self, entries, expected='evening', download=None, args=()):
+        def saved(collector, meta, final):
+            final.write_bytes(b'audio')
+        listing = {'side_effect': entries} if isinstance(entries, Exception) else {'return_value': (self.CHANNEL, entries)}
+        with patch.dict('os.environ', {**self.env, 'EXPECTED_SERVICE': expected}), patch('collector.metadata', **listing), \
+                patch('collector.probe', side_effect=lambda p: (1200, p.stat().st_size)), \
+                patch.object(Collector, 'download', download or saved), \
+                patch.object(Collector.__init__, '__defaults__', (None, lambda p: (1200, p.stat().st_size))):
+            code = main(['--date', '2026-10-27', '--retry-pending', *args])
+        lines = (self.root / 'logs/collector-events.jsonl').read_text(encoding='utf-8').splitlines()
+        events = [json.loads(line) for line in lines]
+        return code, [e for e in events if e['run'] == events[-1]['run']]
+    def test_missing_evening_is_visible_although_dawn_is_published(self):
+        code, events = self.collect([info('dawn')])
+        self.assertEqual((code, events[0]['event'], events[-1]['event']), (0, 'run_started', 'run_finished'))
+        self.assertEqual((events[-1]['state'], events[-1]['expectedResult'], events[-1]['level']), ('ready', 'missing', 'warning'))
+        code, events = self.collect([info('dawn')], expected='dawn')
+        self.assertEqual((events[-1]['expectedResult'], events[-1]['level']), ('already_published', 'info'))
+    def test_waiting_reason_is_logged(self):
+        _, events = self.collect([info('night', hour=20, status='post_live')])
+        candidate = next(e for e in events if e['event'] == 'candidate')
+        self.assertEqual((candidate['selection'], candidate['reason']), ('waiting', 'post_live_without_duration'))
+        self.assertEqual(candidate['startedAt'], '2026-10-27T20:00:00+09:00')
+        self.assertEqual(events[-1]['expectedResult'], 'waiting')
+    def test_failure_and_backoff_are_explained(self):
+        def broken(collector, meta, final):
+            raise CommandError('access_forbidden', {'command': 'yt-dlp', 'exitCode': 1, 'stderr': 'ERROR: HTTP Error 403'})
+        code, events = self.collect([info('night', hour=20)], download=broken)
+        failure = next(e for e in events if e['event'] == 'collection_failed')
+        self.assertEqual((code, failure['stage'], failure['code'], failure['detail']['exitCode']), (1, 'downloading', 'access_forbidden', 1))
+        self.assertTrue(failure['nextRetryAt'])
+        self.assertEqual(events[-1]['failures'], [{'id': 'night', 'stage': 'downloading', 'code': 'access_forbidden'}])
+        code, events = self.collect([info('night', hour=20)])
+        self.assertEqual((code, events[-1]['expectedResult'], events[-1]['failures'][0]['code']), (1, 'backoff', 'access_forbidden'))
+    def test_listing_failure_is_unknown_not_missing(self):
+        code, events = self.collect(CommandError('network_error', {'stderr': 'timed out'}))
+        self.assertEqual((code, events[-1]['expectedResult'], events[-2]['event'], events[-2]['detail']), (1, 'unknown', 'run_failed', {'stderr': 'timed out'}))
+    def test_unwritable_log_does_not_stop_collection(self):
+        self.env['LOG_DIR'] = str(self.root / 'file')
+        (self.root / 'file').write_text('not a directory')
+        with self.assertRaises(FileNotFoundError):  # only reading the log back fails
+            self.collect([info('dawn')])
+        self.assertEqual(LocalStore(self.root / 'library').get_json('metadata/catalog.json')['items'][0]['id'], 'dawn')
+    def test_command_error_keeps_sanitized_stderr_and_ignores_warning_for_code(self):
+        script = "import sys; print('WARNING: use --cookies\\nERROR: HTTP Error 403: https://r1.googlevideo.com/videoplayback?sig=abc', file=sys.stderr); sys.exit(1)"
+        with self.assertRaises(CommandError) as caught:
+            run([sys.executable, '-c', script])
+        self.assertEqual(str(caught.exception), 'access_forbidden')
+        self.assertEqual(caught.exception.detail['exitCode'], 1)
+        self.assertIn('ERROR: HTTP Error 403: https://googlevideo.com/[redacted]', caught.exception.detail['stderr'])
+        with self.assertRaisesRegex(CommandError, 'network_error'):
+            run([sys.executable, '-c', 'import time; time.sleep(5)'], timeout=0.2)
+    def test_sanitize_removes_secrets(self):
+        with patch.dict('os.environ', {'R2_SECRET_ACCESS_KEY': 'supersecretvalue'}):
+            text = sanitize('supersecretvalue https://u:pw@x.example.com/a?token=q1 Cookie: SID=q2; B=q3\nAuthorization: Bearer q4\nip 203.0.113.9 2001:db8:1:2::9 access_token=q5 ' + 'q6' * 30 + ' https://www.youtube.com/watch?v=q7 [youtube] 6RS3KVGHoj8: Video unavailable')
+        for secret in ['supersecret', 'pw', '203.0', '2001:db8', *(f'q{n}' for n in range(1, 8))]:
+            self.assertNotIn(secret, text)
+        self.assertIn('6RS3KVGHoj8: Video unavailable', text)
+
+class ScheduleScriptTest(unittest.TestCase):
+    """Runs the real wrapper with a fake clock and a fake docker."""
+    def execute(self, root, slot):
+        source = Path(__file__).resolve().parents[2] / 'scripts/collect-scheduled.sh'
+        (root / 'scripts').mkdir(exist_ok=True)
+        (root / 'bin').mkdir(exist_ok=True)
+        script = root / 'scripts/collect-scheduled.sh'
+        script.write_bytes(source.read_bytes())
+        fake = {'date': '#!/bin/sh\ncase "$*" in *%u-%H*) echo "$SLOT";; *) exec /bin/date "$@";; esac\n',
+                'docker': '#!/bin/sh\necho "docker $*"\nexit 7\n'}
+        for name, body in fake.items():
+            (root / 'bin' / name).write_text(body)
+            (root / 'bin' / name).chmod(0o755)
+        return subprocess.run(['/bin/sh', str(script)], capture_output=True, text=True,
+                              env={'PATH': f'{root}/bin:/usr/bin:/bin', 'SLOT': slot, 'DOCKER_BIN': str(root / 'bin/docker')})
+    def test_exit_code_service_and_rotation(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'logs').mkdir()
+            log = root / 'logs/collector.log'
+            for slot, service in [('1-06', 'dawn'), ('4-23', 'evening'), ('6-00', 'evening'), ('7-13', 'sunday')]:
+                log.write_text('')
+                self.assertEqual(self.execute(root, slot).returncode, 7)
+                text = log.read_text()
+                self.assertIn(f'EXPECTED_SERVICE={service} ', text)
+                self.assertRegex(text, rf'schedule_finished service={service} date=\S+ exit=7')
+            log.write_bytes(b'x' * 5242881)
+            self.assertEqual(self.execute(root, '5-22').returncode, 0)
+            self.assertIn('schedule_skipped', log.read_text())
+            self.assertEqual((root / 'logs/collector.log.1').stat().st_size, 5242881)
+    def test_unwritable_log_still_runs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / 'logs/collector.log').mkdir(parents=True)
+            result = self.execute(root, '1-06')
+            self.assertEqual(result.returncode, 7)
+            self.assertIn('log_unwritable', result.stderr)
+            self.assertIn('docker compose', result.stdout)
 
 
 if __name__ == '__main__': unittest.main()

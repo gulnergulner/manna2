@@ -34,7 +34,7 @@ cd /volume1/docker/church-audio || exit 1
 
 `/usr/local/bin/docker`는 예시입니다. 실제 경로로 변경하세요. DSM의 제한된 PATH에 의존하지 않도록 절대 경로를 쓰세요. 잠금 충돌은 종료 코드 2, 실패는 1, 성공은 0입니다. DSM 작업 결과 알림에서 실패를 감시합니다. NAS 장기 중단 시 R2의 마지막 확인 시각이 오래된 것으로 표시됩니다.
 
-볼륨에는 세 디렉터리만 연결합니다. privileged, Docker socket, NAS 루트 마운트는 사용하지 않습니다. compose는 일회성 실행이고 상시 서비스/HTTP 포트를 열지 않습니다. 로그는 호스트 리다이렉션으로 `logs/collector.log`에 저장하며 DSM에서 회전/보관을 설정합니다.
+볼륨에는 세 디렉터리만 연결합니다. privileged, Docker socket, NAS 루트 마운트는 사용하지 않습니다. compose는 일회성 실행이고 상시 서비스/HTTP 포트를 열지 않습니다. 수집 기록은 `logs/collector-events.jsonl`에 저장되고 자동으로 회전합니다. 확인 방법은 [로그 분석](operations.md#로그-분석)을 참고하세요.
 
 이미지 빌드에서 Python/Deno 버전 태그와 Python 해시 lock을 사용합니다. FFmpeg와 OS 보안 패치는 apt 저장소 상태에 따라 달라집니다. 완전한 byte 단위 이미지 재현이 필요하면 검증한 이미지 digest를 기록하고 사설 레지스트리에서 운영합니다. Docker 엔진 미실행 상태에서 개발했으므로 실제 NAS 이미지 빌드는 인수 테스트 대상입니다.
 

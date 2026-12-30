@@ -2,7 +2,7 @@
 
 ## 상태와 작업
 
-`discovered → waiting/downloading → converted → uploaded → published` 상태를 NAS의 `state/collector.sqlite3`에 기록합니다. 실패한 작업은 성공한 마지막 단계와 `failed_stage`, 정제된 `last_error`, `attempts`, `next_retry_at`을 유지합니다. 재시도 간격은 10분부터 늘어나 최대 120분입니다. 단일 실행당 유튜브·R2 네트워크 재시도도 유한합니다. 토큰과 원본 오류 본문은 기록하지 않습니다.
+`discovered → waiting/downloading → converted → uploaded → published` 상태를 NAS의 `state/collector.sqlite3`에 기록합니다. 실패한 작업은 성공한 마지막 단계와 `failed_stage`, 정제된 `last_error`, `attempts`, `next_retry_at`을 유지합니다. 재시도 간격은 10분부터 늘어나 최대 120분입니다. 단일 실행당 유튜브·R2 네트워크 재시도도 유한합니다. SQLite에는 오류 코드만 남기고, 정제한 오류 내용은 로그에 남깁니다.
 
 `--date YYYY-MM-DD`로 과거 날짜를 지정합니다. `--retry-pending`은 최근 목록 밖의 미완료 작업도 다시 확인하되 지정 날짜의 선택 범위를 유지합니다. 다른 날짜의 실패는 해당 날짜로 실행해야 합니다. `was_live`와 유튜브가 재생 길이를 제공하는 `post_live` 방송을 수집합니다. `post_live`는 MP3 길이 차이가 10초와 원본 길이의 2% 중 큰 값 이내일 때 게시합니다. 다운로드나 길이 검증에 실패하면 재시도 간격을 적용합니다. 방송 시각은 release_timestamp를 우선하고 없으면 timestamp를 사용합니다. 두 시각의 실제 의미는 최초 dry-run에서 해당 채널 방송과 대조해야 합니다. 시각이 없는 항목은 waiting/review 상태로 남고 제목 날짜나 upload_date로 추측하지 않습니다.
 
@@ -17,6 +17,43 @@
 SQLite 상태와 로컬 MP3는 함께 백업합니다. mock state는 `state/mock`으로 격리합니다. 실제 채널 ID 변경 감지 시 관리자가 대상 URL과 실제 채널을 확인해야 합니다. SQLite를 지워서 오류를 무시하지 마세요.
 
 목록 writer는 이 NAS 한 개뿐입니다. 파일 잠금은 동일 state 볼륨에서 동작합니다. 다른 NAS/다른 state 볼륨으로 동시 실행하면 보호되지 않습니다. 다중 writer를 도입하려면 분산 잠금/조건부 쓰기/DB 설계가 먼저 필요합니다.
+
+## 로그 분석
+
+| 파일 | 내용 |
+| --- | --- |
+| `logs/collector-events.jsonl` | 예약·수동 실행 모두의 수집 기록. 한 줄이 JSON 하나이며 5MB마다 회전하고 이전 파일 5개를 보관합니다. |
+| `logs/collector.log` | 예약 실행의 시작·종료 시각과 종료 코드, Docker 오류, 위 기록의 사본. 5MB를 넘으면 다음 예약 실행 때 회전하고 이전 파일 5개를 보관합니다. |
+
+실행마다 마지막에 남는 `run_finished` 한 줄부터 봅니다. 자세한 과정은 같은 `run` 값으로 찾습니다.
+
+```sh
+cd /volume4/docker/manna2
+# 최근 실행 결과
+sudo grep -h '"event": "run_finished"' logs/collector-events.jsonl | tail -n 20
+# 경고와 오류만
+sudo grep -hE '"level": "(warning|error)"' logs/collector-events.jsonl | tail -n 40
+# 한 실행의 전체 과정 / 한 영상의 전체 이력
+sudo grep -hF '실행의 run 값' logs/collector-events.jsonl*
+sudo grep -hF '영상 ID' logs/collector-events.jsonl*
+# 예약이 실제로 실행됐는지
+sudo grep -hE 'schedule_|log_unwritable' logs/collector.log | tail -n 20
+```
+
+`expectedResult`는 예약이 찾으려던 예배의 결과입니다. `state`는 그 날짜 전체의 상태이므로 새벽 음원이 있으면 저녁 방송을 못 찾아도 `ready`가 될 수 있습니다.
+
+| `expectedResult` | 의미 | 다음에 볼 기록 |
+| --- | --- | --- |
+| `published`, `already_published` | 게시 완료 | |
+| `waiting` | 방송은 찾았지만 다시보기가 준비되지 않음 | `candidate`의 `reason`, `live_status` |
+| `missing` | 후보를 모두 확인했지만 해당 예배가 없음 | `candidate`의 `title`, `startedAt`, `reason` |
+| `failed` | 다운로드·변환·게시 실패 | `collection_failed`의 `stage`, `code`, `detail` |
+| `backoff` | 이전 실패의 재시도 시각 전이라 건너뜀 | `skipped_until_retry`의 `nextRetryAt` |
+| `unknown` | 조회 실패 등으로 판단할 수 없음 | `run_failed`, `metadata_failed`의 `detail` |
+
+`run_started`만 있고 같은 `run`의 `run_finished`가 없으면 실행 중이거나 강제 종료된 것입니다. `run_started`에는 yt-dlp 버전, 수집기 코드 해시, 남은 디스크 용량이 함께 남습니다. `schedule_started`가 없으면 DSM 예약이 실행되지 않은 것입니다.
+
+오류 내용에서는 서명된 URL, 쿠키, 토큰, IP 주소를 지웁니다. 그래도 외부에 공유하기 전에는 내용을 확인하세요.
 
 ## 보관과 업데이트
 
