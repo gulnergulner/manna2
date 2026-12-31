@@ -654,3 +654,105 @@ footer {
   color: white;
   background: #304637;
 }
+
+.saved {
+  margin-top: 20px;
+  padding: 0 22px;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.saved summary {
+  padding: 18px 0;
+  cursor: pointer;
+}
+.saved summary strong {
+  font-weight: 500;
+}
+.saved summary span {
+  margin-left: 10px;
+  color: var(--muted);
+  font-size: 12px;
+}
+.saved input[type="checkbox"] {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  accent-color: var(--green);
+}
+.saved-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+}
+.saved-tools label {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 44px;
+  margin-right: auto;
+}
+.saved-tools button {
+  min-height: 40px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: white;
+  color: var(--green);
+}
+.saved ul {
+  margin: 10px 0;
+  padding: 0;
+  list-style: none;
+}
+.saved li {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 14px 0;
+  border-top: 1px solid var(--line);
+}
+.saved li div {
+  display: grid;
+  gap: 5px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+.saved li small {
+  color: var(--muted);
+}
+.saved > .primary {
+  margin: 4px 0 20px;
+}
+.saved-message {
+  margin: 10px 0 0;
+  color: var(--green);
+  font-size: 13px;
+}
+.saved-message:empty {
+  display: none;
+}
+@media (max-width: 700px) {
+  .saved-tools label {
+    flex-basis: 100%;
+  }
+  .saved-tools button {
+    flex: 1;
+    padding: 0 6px;
+  }
+}
+.archive-save button {
+  min-height: 40px;
+  margin-top: 10px;
+  padding: 0 12px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: white;
+  color: var(--green);
+  font-size: 12px;
+}
+.save-error {
+  margin: 8px 0 0;
+  font-size: 13px;
+}

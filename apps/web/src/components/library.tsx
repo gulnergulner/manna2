@@ -1,6 +1,8 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
 import DailyWord from "./daily-word";
+import SavedAudioManager from "./saved-audio";
+import { cacheKey, cacheName, listSaved, removeSaved, savedHeaders, type SavedAudio } from "@/lib/saved-audio";
 import type { Sermon } from "@/lib/catalog";
 import {
   readResume,
@@ -27,8 +29,6 @@ type SaveOperation = {
   | { phase: "preparing" | "removing" | "writing" }
   | { phase: "downloading"; received: number }
 );
-const cacheName = "manna-audio-v1";
-const cacheKey = (id: string) => "/saved-audio/" + encodeURIComponent(id);
 const downloadIdleMs = 30_000;
 const megabytes = new Intl.NumberFormat("ko-KR", { maximumFractionDigits: 1 });
 
@@ -116,9 +116,10 @@ export default function Library() {
     [position, setPosition] = useState(0),
     [playing, setPlaying] = useState(false),
     [jump, setJump] = useState(""),
-    [stored, setStored] = useState<string[]>([]),
+    [saved, setSaved] = useState<SavedAudio[]>([]),
+    [cleaning, setCleaning] = useState(false),
     [saving, setSaving] = useState<SaveOperation>(),
-    [saveError, setSaveError] = useState(""),
+    [saveError, setSaveError] = useState<{ id: string; message: string }>(),
     [busy, setBusy] = useState(false);
   const audio = useRef<HTMLAudioElement>(null),
     expires = useRef(0),
@@ -128,14 +129,14 @@ export default function Library() {
     refreshing = useRef(false),
     mediaFailures = useRef(0);
   const blobUrl = useRef("");
+  const stored = saved.map(entry => entry.id);
   useEffect(() => {
-    if (window.caches) void caches.open(cacheName).then(c => c.keys()).then(keys =>
-      setStored(keys.map(k => new URL(k.url).pathname.split("/").pop()!))).catch(() => {});
+    void listSaved().then(setSaved).catch(() => {});
     return () => URL.revokeObjectURL(blobUrl.current);
   }, []);
   async function toggleSave(item: Item) {
     const removing = stored.includes(item.id);
-    setSaveError("");
+    setSaveError(undefined);
     setSaving({ id: item.id, phase: removing ? "removing" : "preparing" });
     let message = "기기 저장을 변경하지 못했습니다. 연결과 저장 공간을 확인해 주세요.";
     let linkTimer: ReturnType<typeof setTimeout> | undefined;
@@ -147,7 +148,7 @@ export default function Library() {
       const cache = await caches.open(cacheName);
       if (removing) {
         await cache.delete(cacheKey(item.id));
-        setStored(ids => ids.filter(id => id !== item.id));
+        setSaved(entries => entries.filter(entry => entry.id !== item.id));
       } else {
         message = "오프라인 재생을 준비하지 못했습니다. 잠시 후 다시 시도해 주세요.";
         await prepareOfflinePlayer();
@@ -167,18 +168,29 @@ export default function Library() {
         setSaving({ id: item.id, phase: "writing" });
         message = "기기 저장을 완료하지 못했습니다. 브라우저 저장 공간을 확인해 주세요.";
         await cache.put(cacheKey(item.id), new Response(blob, {
-          headers: {
-            "Content-Type": "audio/mpeg",
-            "X-Manna-Title": encodeURIComponent(item.title),
-          },
+          headers: savedHeaders(item),
         }));
-        setStored(ids => ids.includes(item.id) ? ids : [...ids, item.id]);
+        setSaved(entries => [
+          ...entries.filter(entry => entry.id !== item.id),
+          { id: item.id, title: item.title, date: item.serviceDate, size: item.sizeBytes },
+        ]);
       }
     } catch (error) {
-      setSaveError(message || (error instanceof Error ? error.message : "음원 저장에 실패했습니다."));
+      setSaveError({ id: item.id, message: message || (error instanceof Error ? error.message : "음원 저장에 실패했습니다.") });
     } finally {
       clearTimeout(linkTimer);
       setSaving(undefined);
+    }
+  }
+  async function cleanSaved(ids: string[]) {
+    setCleaning(true);
+    try {
+      await removeSaved(ids);
+      const left = await listSaved();
+      setSaved(left);
+      return left.map(entry => entry.id);
+    } finally {
+      setCleaning(false);
     }
   }
   const load = useCallback(async () => {
@@ -330,6 +342,19 @@ export default function Library() {
         i.title.toLocaleLowerCase().includes(search.toLocaleLowerCase()) &&
         (!date || i.serviceDate === date) && (!kind || (i.serviceKind ?? "dawn") === kind),
     );
+  const savedEntries = saved.map(entry => {
+    const item = items.find(i => i.id === entry.id);
+    const heard = savedPosition(entry.id);
+    return {
+      ...entry,
+      title: item?.title ?? entry.title,
+      date: item?.serviceDate ?? entry.date,
+      label: item && serviceNames[item.serviceKind ?? "dawn"],
+      position: heard >= 1 ? `${clock(heard)}까지 들음` : "",
+      // An empty list means the archive did not load, not that everything is gone.
+      missing: items.length > 0 && !item,
+    };
+  }).sort((a, b) => (b.date ?? "").localeCompare(a.date ?? ""));
   const todayState = loading
     ? "확인 중"
     : todays.length
@@ -342,6 +367,34 @@ export default function Library() {
             failed: "수집 실패",
           }[status.state]
         : "상태 미확인";
+  function saveControl(item: Item, saveLabel: string) {
+    const operation = saving?.id === item.id ? saving : undefined;
+    return (
+      <>
+        <button disabled={!!saving || cleaning} onClick={() => void toggleSave(item)}>
+          {operation
+            ? { preparing: "저장 준비 중…", downloading: "음원 받는 중…", writing: "기기에 저장 중…", removing: "삭제 중…" }[operation.phase]
+            : stored.includes(item.id) ? "기기 저장 삭제" : saveLabel}
+        </button>
+        {operation && operation.phase !== "removing" && (
+          <div className="device-save-progress">
+            <progress
+              aria-label="말씀 기기 저장 진행률"
+              max={item.sizeBytes}
+              value={operation.phase === "downloading" ? Math.min(operation.received, item.sizeBytes) : operation.phase === "writing" ? item.sizeBytes : undefined}
+            />
+            {operation.phase === "downloading" && (
+              <small>
+                {Math.min(100, Math.floor(operation.received / item.sizeBytes * 100))}% ·{" "}
+                {megabytes.format(operation.received / 1e6)} / {megabytes.format(item.sizeBytes / 1e6)} MB
+              </small>
+            )}
+          </div>
+        )}
+        {saveError?.id === item.id && <p className="save-error error" role="alert">{saveError.message}</p>}
+      </>
+    );
+  }
   return (
     <div className="shell">
       <header>
@@ -367,7 +420,6 @@ export default function Library() {
             </button>
           </div>
         )}
-        {saveError && <div className="notice error" role="alert">{saveError}</div>}
         <section className="overview">
           <div className="today">
             <div className="section-top">
@@ -388,26 +440,7 @@ export default function Library() {
               todays.map((item) => (
                 <div key={item.id}>
                   <button className="primary" onClick={() => choose(item)}>▶ {serviceNames[item.serviceKind ?? "dawn"]} · {item.title}</button>{" "}
-                  <button disabled={!!saving} onClick={() => void toggleSave(item)}>
-                    {saving?.id === item.id
-                      ? { preparing: "저장 준비 중…", downloading: "음원 받는 중…", writing: "기기에 저장 중…", removing: "삭제 중…" }[saving.phase]
-                      : stored.includes(item.id) ? "기기 저장 삭제" : "오늘 말씀 기기에 저장"}
-                  </button>
-                  {saving?.id === item.id && saving.phase !== "removing" && (
-                    <div className="device-save-progress">
-                      <progress
-                        aria-label="말씀 기기 저장 진행률"
-                        max={item.sizeBytes}
-                        value={saving.phase === "downloading" ? Math.min(saving.received, item.sizeBytes) : saving.phase === "writing" ? item.sizeBytes : undefined}
-                      />
-                      {saving.phase === "downloading" && (
-                        <small>
-                          {Math.min(100, Math.floor(saving.received / item.sizeBytes * 100))}% ·{" "}
-                          {megabytes.format(saving.received / 1e6)} / {megabytes.format(item.sizeBytes / 1e6)} MB
-                        </small>
-                      )}
-                    </div>
-                  )}
+                  {saveControl(item, "오늘 말씀 기기에 저장")}
                 </div>
               ))
             ) : (
@@ -446,6 +479,13 @@ export default function Library() {
             <span>{clock(resume.position)}부터 이어 듣기 →</span>
           </button>
         )}
+        <SavedAudioManager
+          entries={savedEntries}
+          today={today}
+          disabled={!!saving || cleaning}
+          onPlay={id => { const item = items.find(i => i.id === id); if (item) choose(item); }}
+          onRemove={cleanSaved}
+        />
         <section className="archive">
           <div className="archive-head">
             <div>
@@ -512,6 +552,7 @@ export default function Library() {
                       전체 예배 · {clock(item.durationSeconds)} ·{" "}
                       {(item.sizeBytes / 1e6).toFixed(1)} MB
                     </span>
+                    {item.serviceDate !== today && <div className="archive-save">{saveControl(item, "기기에 저장")}</div>}
                   </div>
                   <button
                     className="play-circle"
@@ -520,9 +561,6 @@ export default function Library() {
                   >
                     ▶
                   </button>
-                  {stored.includes(item.id) && item.serviceDate !== today && (
-                    <button className="text-button" disabled={!!saving} onClick={() => void toggleSave(item)}>기기 저장 삭제</button>
-                  )}
                   <a
                     className="download"
                     href={`/api/sermons/${item.id}/download`}

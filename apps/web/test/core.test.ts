@@ -3,6 +3,7 @@ import assert from "node:assert/strict";
 import { parseCatalog, publicItem } from "../src/lib/catalog";
 import { disposition, mockMode } from "../src/lib/storage";
 import { resumePosition } from "../src/lib/playback";
+import { isOlderThan } from "../src/lib/saved-audio";
 import fixture from "../../../fixtures/catalog.json";
 test("catalog rejects arbitrary keys, duplicate ids and corrupt records", () => {
   assert.equal(parseCatalog(fixture).items.length, 2);
@@ -39,4 +40,9 @@ test("mock is never enabled by production configuration", () => {
   assert.throws(() => mockMode());
   Object.assign(process.env, { NODE_ENV: previous });
   delete process.env.MOCK_MODE;
+});
+test("only saved audio with a known old date is offered for cleanup", () => {
+  assert.equal(isOlderThan("2026-12-24", 7, "2026-12-31"), true);
+  assert.equal(isOlderThan("2026-12-25", 7, "2026-12-31"), false);
+  assert.equal(isOlderThan(undefined, 7, "2026-12-31"), false);
 });
