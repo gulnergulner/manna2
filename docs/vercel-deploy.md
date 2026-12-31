@@ -1,4 +1,6 @@
-# Vercel 배포
+# 웹의 Vercel 배포 (선택, R2 구성)
+
+> 현재 웹은 NAS에서 실행됩니다. Vercel에는 수집 판단만 배포되어 있습니다: [수집 구조](collector-control.md)
 
 Vercel 프로젝트에서 이 저장소를 연결하고 Framework Preset을 Next.js, **Root Directory를 `apps/web`**, Node.js를 24.x로 설정합니다. workspace 루트의 lockfile을 사용하고 Root Directory 밖의 소스 포함 옵션을 켭니다. 공유 Schema와 fixture가 저장소 루트에 있습니다. Build Command는 `npm run build`, Install Command는 기본 monorepo 감지를 사용합니다. Next.js 설정은 루트까지 output tracing을 지정합니다.
 

@@ -1,0 +1,13 @@
+{
+  "name": "@manna/control",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "test": "node --test test/*.test.js",
+    "preview": "node preview.js"
+  },
+  "engines": {
+    "node": "24.x"
+  }
+}

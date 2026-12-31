@@ -10,6 +10,7 @@ services:
       STORAGE_MODE: nas
       NAS_LIBRARY_DIR: /library
       MOCK_MODE: 'false'
+      COLLECTOR_URL: http://collector:8080/jobs
     ports:
       - '127.0.0.1:3100:3000'
     volumes:
@@ -22,6 +23,8 @@ services:
     build:
       context: .
       dockerfile: services/collector/Dockerfile
+    command: ['--serve']
+    init: true
     env_file: .env.nas
     environment:
       STORAGE_MODE: nas
@@ -38,5 +41,4 @@ services:
     security_opt:
       - no-new-privileges:true
     cap_drop: [ALL]
-    profiles: ['collector']
-    restart: 'no'
+    restart: unless-stopped

@@ -1,0 +1,19 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "framework": null,
+  "installCommand": "",
+  "buildCommand": "",
+  "outputDirectory": "public",
+  "regions": ["icn1"],
+  "functions": { "api/check.js": { "maxDuration": 60 } },
+  "crons": [
+    { "path": "/api/check", "schedule": "30 21 * * 0-4" },
+    { "path": "/api/check", "schedule": "30 22 * * 0-4" },
+    { "path": "/api/check", "schedule": "30 13 * * 1-4" },
+    { "path": "/api/check", "schedule": "30 14 * * 1-4" },
+    { "path": "/api/check", "schedule": "30 15 * * 5" },
+    { "path": "/api/check", "schedule": "30 16 * * 5" },
+    { "path": "/api/check", "schedule": "30 4 * * 0" },
+    { "path": "/api/check", "schedule": "30 5 * * 0" }
+  ]
+}

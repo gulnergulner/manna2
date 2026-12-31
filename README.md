@@ -1,6 +1,6 @@
 # 새가나안교회 만나 — 교회 예배 음성 보관함
 
-월–금 새벽예배와 저녁 영성집회, 주일 오전 예배의 방송을 NAS에 MP3로 저장하고 웹 보관함에서 예배 종류별로 들을 수 있습니다. 웹은 **Synology / Next.js**, 수집기는 **Synology / Python + yt-dlp + FFmpeg + Deno**입니다. 기존 R2/Vercel 모드도 코드에 남아 있습니다. 음원은 설교 구간이 아닌 전체 예배입니다.
+월–금 새벽예배와 저녁 영성집회, 주일 오전 예배의 방송을 NAS에 MP3로 저장하고 웹 보관함에서 예배 종류별로 들을 수 있습니다. 웹은 **Synology / Next.js**, 수집 판단은 **Vercel**(`apps/control`), 다운로드는 **Synology / Python + yt-dlp + FFmpeg + Deno**(`services/collector`)입니다. 자세한 내용은 [수집 구조](docs/collector-control.md)를 참고하세요. 기존 R2/Vercel 모드도 코드에 남아 있습니다. 음원은 설교 구간이 아닌 전체 예배입니다.
 
 NAS 운영은 [NAS 서비스 실행 안내](docs/nas-service.md)를 참고하세요. 새 NAS 구성은 실환경 검증 전입니다.
 
@@ -25,17 +25,7 @@ npm run dev
 
 ## 수집기 실행
 
-Python 3.13, FFmpeg/ffprobe, Deno가 필요합니다. Docker 운영은 [Synology 설치 안내](docs/synology-setup.md)를 따릅니다.
-
-```powershell
-python -m venv .venv
-.\.venv\Scripts\python.exe -m pip install --require-hashes -r services/collector/requirements.txt
-# 오프라인 샘플: 실제 유튜브·R2 접근 없음. state/mock, data/mock에 분리.
-.\.venv\Scripts\python.exe services/collector/collector.py --mock --date 2026-10-27 --dry-run
-.\.venv\Scripts\python.exe services/collector/collector.py --mock --date 2026-10-27
-```
-
-수집기 로컬 실행은 OS 환경변수를 읽습니다. `.env` 자동 로드는 하지 않습니다. Docker Compose의 `env_file`이 NAS 설정 파일을 주입합니다. 실제 메타데이터 점검은 `--mock`을 빼고 `--dry-run --date YYYY-MM-DD`로 실행합니다. 채널 ID와 release/timestamp를 출력하지만 다운로드 URL과 원본 오류 본문은 출력하지 않습니다. mock ID는 실제 채널 식별값이 아닙니다.
+수집기는 Vercel이 보낸 유튜브 주소를 받아 저장·게시하는 상시 서비스입니다. NAS에서는 `docker compose -f compose.nas.yaml up -d --build web collector`로 실행합니다. 어떤 방송을 받을지는 `apps/control`에서 정하며, `npm run preview`로 실제 채널의 판단 결과를 미리 볼 수 있습니다. [수집 구조](docs/collector-control.md)
 
 ## 검증 명령
 
@@ -43,6 +33,7 @@ python -m venv .venv
 npm test
 npm run typecheck
 npm run build
+npm test --prefix apps/control
 node scripts/smoke-web.mjs
 # Chrome 설치 시 실제 브라우저 재생·갱신·모바일 검사
 node scripts/smoke-web.mjs --browser
@@ -71,4 +62,4 @@ HTTP smoke는 별도 포트 3198에서 샘플 개발 서버를 시작한 뒤 종
 - [복구·업데이트·검증 체크리스트](docs/operations.md)
 - [로컬 검증 기록](docs/validation.md)
 
-단일 NAS writer만 카탈로그를 수정합니다. 웹은 읽기 전용입니다. 수집 날짜 경계는 한국 시간 00:00 포함 ~ 06:30 제외이며 재시도 시에도 바뀌지 않습니다. NAS 외부 포트 개방은 필요 없습니다.
+단일 NAS writer만 카탈로그를 수정합니다. 웹은 읽기 전용입니다. NAS 외부 포트 개방은 필요 없습니다.

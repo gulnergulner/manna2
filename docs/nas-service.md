@@ -1,6 +1,6 @@
 # 만나 NAS 실행 (실환경 미검증)
 
-만나 웹, 자동 수집기와 음원 저장소를 NAS에 둡니다. 웹이 로컬 MP3를 직접 스트리밍합니다. R2와 Vercel 설정은 필요하지 않습니다. 기존 hoho_ytdl_bot은 별도 서비스로 그대로 둡니다. 이 문서는 신규 설정이며 NAS에서 이미지 빌드, 프록시 및 실방송 통합은 아직 확인하지 않았습니다.
+만나 웹, 자동 수집기와 음원 저장소를 NAS에 둡니다. 웹이 로컬 MP3를 직접 스트리밍합니다. 무엇을 받을지는 Vercel이 정해 요청합니다([수집 구조](collector-control.md)). R2 설정은 필요하지 않습니다. 기존 hoho_ytdl_bot은 별도 서비스로 그대로 둡니다. 이 문서는 신규 설정이며 NAS에서 이미지 빌드, 프록시 및 실방송 통합은 아직 확인하지 않았습니다.
 
 ## 설치 준비
 
@@ -18,39 +18,27 @@ chmod 600 .env.nas
 웹 이름은 **새가나안교회 만나**입니다. 웹과 음원은 로그인 없이 열립니다. 웹 전용 파일 `.env.word`에 기존 매일 말씀 DB 연결 문자열을 `MANNA_DATABASE_URL`로 설정하고 권한은 600으로 제한하세요. 웹은 해당 날짜에 게시된 StudyEntry 한글 본문만 조회합니다. `PUBLIC_ORIGIN`은 웹에 실제로 접속할 HTTPS 출처(경로 및 마지막 슬래시 없이, 예: `https://manna.example.com`)로 설정합니다. 실제 인증서와 외부 접속 방법이 준비되기 전에는 운영용으로 공개하지 마세요.  기존 DSM/봇 도메인을 임의로 덮어쓰지 마세요.
 
 ```sh
-sudo docker compose -f compose.nas.yaml up -d --build web
-sudo docker compose -f compose.nas.yaml --profile collector run --rm collector --dry-run
+# .env.nas의 COLLECTOR_TOKEN을 Vercel과 같은 값으로 채운 뒤 실행
+sudo docker compose -f compose.nas.yaml up -d --build web collector
+sudo docker compose -f compose.nas.yaml logs --tail 20 collector
 ```
 
 웹은 NAS 호스트의 `127.0.0.1:3100`에만 바인딩됩니다. HTTPS 역방향 프록시 또는 사설망 접근 방법을 별도로 구성해야 하며 QuickConnect가 임의의 컨테이너 웹을 전달한다고 가정하지 않습니다. 공개 역방향 프록시를 사용할 경우 DSM과 다른 호스트명, 유효한 인증서, 속도 제한을 구성하고 적용 상태를 확인하세요.  브라우저의 아이폰 재생·Range 요청과 인증서/프록시 동작을 실제로 점검해야 합니다.
 
-DSM 작업 스케줄러에서 아래 네 작업을 한국 시간으로 등록합니다. 각 작업은 지정한 요일에 첫 시각부터 마지막 시각까지 1시간 간격으로 두 번 실행합니다. 기존 종일 반복 예약과 중복 재시도 예약은 비활성화합니다. 네 작업 모두 아래 사용자 정의 스크립트를 사용합니다.
-
-| 예배 | DSM 실행 요일 | 첫 실행 | 마지막 실행 |
-| --- | --- | --- | --- |
-| 월–금 새벽 | 월–금 | 06:30 | 07:30 |
-| 월–목 저녁 | 월–목 | 22:30 | 23:30 |
-| 금요일 저녁 | 토요일 | 00:30 | 01:30 |
-| 주일 오전 | 일요일 | 13:30 | 14:30 |
-
-실행 시각은 예상 종료 30분 후와 90분 후입니다. 토요일 두 실행은 전날인 금요일 날짜로 조회합니다. 수집기가 방송을 분류할 때는 방송 시작 시각을 사용합니다. 실제 방송에 맞춰 `.env.nas`의 `WINDOW_START`, `WINDOW_END`, `EVENING_START`, `SUNDAY_START`, `SUNDAY_END`를 조정할 수 있습니다. 유튜브 제목과 영상 ID는 회차별로 보관합니다. 기존 새벽 음원은 자동으로 새벽예배에 표시됩니다. 금요일 저녁과 주일에는 해당 날짜의 새벽 묵상 본문을 표시하지 않습니다.
-
-```sh
-/bin/sh /volume4/docker/manna2/scripts/collect-scheduled.sh
-```
+수집기는 항상 켜져 있으면서 Vercel의 요청을 기다립니다. **DSM 작업 스케줄러 예약은 필요하지 않습니다.** 기존 수집 예약은 모두 삭제하거나 비활성화하세요. 확인 시각과 예배 구분 기준은 [수집 구조](collector-control.md)를 참고하세요. 수집기 포트는 외부와 NAS 호스트에 열지 않으며, 요청은 웹의 `/api/collector`를 거쳐 전달됩니다.
 
 NAS가 꺼지거나 인터넷이 끊기면 외부 재생도 중단됩니다. `library`, `data`, `state`를 백업하고 자동 삭제는 별도 구현과 사용자 동의 전까지 사용하지 않습니다. 첫 수집 전에는 목록이 아직 없어 웹에 오류가 표시될 수 있습니다.
 
 ## 봇이 변환한 파일 재사용 (선택)
 
-기존 봇의 결과를 그대로 읽기만 합니다. 다음 환경변수를 설정하고 모든 수집 명령에 추가 Compose 파일을 적용하세요. 경로와 UID 10001의 읽기 권한을 먼저 확인합니다. 봇에 새 작업을 보내지는 않습니다.
+기존 봇의 결과를 그대로 읽기만 합니다. 다음 환경변수를 설정하고 수집기를 시작할 때 추가 Compose 파일을 적용하세요. 경로와 UID 10001의 읽기 권한을 먼저 확인합니다. 봇에 새 작업을 보내지는 않습니다.
 
 ```sh
 export BOT_AUDIO_HOST_DIR=/volume4/docker/hoho_ytdl_bot/data/telegram
-sudo --preserve-env=BOT_AUDIO_HOST_DIR docker compose -f compose.nas.yaml -f compose.nas.bot.yaml --profile collector run --rm collector --retry-pending
+sudo --preserve-env=BOT_AUDIO_HOST_DIR docker compose -f compose.nas.yaml -f compose.nas.bot.yaml up -d --build collector
 ```
 
-DSM에서 `sudo` 없이 Docker 접근이 가능하다면 `sudo --preserve-env=BOT_AUDIO_HOST_DIR`를 생략할 수 있습니다. NAS의 sudo 구현이 해당 옵션을 지원하지 않을 수 있으므로 확인하세요. 재사용 조건과 신뢰 경계는 [기존 NAS 안내](synology-setup.md#선택-사항-hoho_ytdl_bot의-mp3-재사용)를 참고하세요. dry-run은 메타데이터만 점검하고 봇 파일을 재사용하지 않습니다.
+DSM에서 `sudo` 없이 Docker 접근이 가능하다면 `sudo --preserve-env=BOT_AUDIO_HOST_DIR`를 생략할 수 있습니다. NAS의 sudo 구현이 해당 옵션을 지원하지 않을 수 있으므로 확인하세요. 재사용 조건과 신뢰 경계는 [기존 NAS 안내](synology-setup.md#선택-사항-hoho_ytdl_bot의-mp3-재사용)를 참고하세요.
 
 ## Cloudflare Tunnel: nc.godagent.net
 
